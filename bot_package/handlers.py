@@ -37,6 +37,9 @@ async def notify_admins(text: str, msg_type: str = "system", sender_id: int = 0)
 
 
 def register_handlers(client) -> None:
+    least = 1000  # MIN_AMOUNT_DROPS
+    cmd_prefix = f"/{ENV.stamp_name.lower()} "
+
     """Регистрация всех обработчиков событий Telethon."""
 
     # =========================================================================
@@ -107,7 +110,7 @@ def register_handlers(client) -> None:
             await gateway.safe_send_message(target_id=user_id, text="Сначала нажмите /join")
             return
         database.set_user_state(user_id, "withdraw")
-        await gateway.safe_send_message(target_id=user_id, text="Введите сумму (минимум 1000):")
+        await gateway.safe_send_message(target_id=user_id, text=f"Введите сумму (минимум {least}):")
 
     async def action_feedback(user_id: int):
         database.set_user_state(user_id, "feedback")
@@ -140,8 +143,6 @@ def register_handlers(client) -> None:
     # БЛОК 2: КОМАНДЫ И ИНТЕРФЕЙС АДМИНИСТРАТОРОВ
     # =========================================================================
 
-    cmd_prefix = f"/{ENV.stamp_name.lower()} "
-    
     async def show_admin_panel(user_id: int):
         if not is_admin(user_id):
             await gateway.safe_send_message(target_id=user_id, text="⛔ Доступ запрещён.")
@@ -174,7 +175,7 @@ def register_handlers(client) -> None:
         if len(parts) != 3:
             await gateway.safe_send_message(
                 target_id=event.sender_id,
-                text=f"❌ Неверный формат. Используйте:\n<code>{cmd_prefix}USER_ID СУММА</code>",
+                text=f"❌ Неверный формат. Используйте:\n<code>{cmd_prefix}USER_ID {least}</code>",
             )
             return
 
@@ -184,7 +185,7 @@ def register_handlers(client) -> None:
         if not raw_uid.isdigit() or not parts[2].lstrip("-").isdigit():
             await gateway.safe_send_message(
                 target_id=event.sender_id,
-                text=f"❌ Неверный формат. Используйте:\n<code>{cmd_prefix}USER_ID СУММА</code>",
+                text=f"❌ Неверный формат. Используйте:\n<code>{cmd_prefix}USER_ID {least}</code>",
             )
             return
 
@@ -216,7 +217,7 @@ def register_handlers(client) -> None:
         database.update_message_rating(msg_id, rating)
         await gateway.safe_send_message(
             target_id=event.sender_id,
-            text=f"⭐ Сообщению <code>#{msg_id}</code> присвоен рейтинг: <b>{rating}</b>",
+            text=f"⭐ Сообщению <code>#msg{msg_id}</code> присвоен рейтинг: <b>{rating}</b>",
         )
 
     @client.on(events.NewMessage(pattern=r"^/reply\s+(\d+)\s+(.+)$"))
@@ -236,6 +237,12 @@ def register_handlers(client) -> None:
     # =========================================================================
     # БЛОК 3: ОБРАБОТКА ТЕКСТОВЫХ СООБЩЕНИЙ И МАШИНА СОСТОЯНИЙ (FSM)
     # =========================================================================
+
+    # Глобальный триггер: при любой активности любого пользователя пробуем дослать очередь (read=0)
+    @client.on(events.NewMessage(incoming=True))
+    async def on_any_user_activity(event):
+        gateway.trigger_flush()
+        # Не вызываем events.StopPropagation, чтобы событие пошло дальше в команды и handle_text_message
 
     @client.on(events.NewMessage(incoming=True))
     async def handle_text_message(event):
@@ -297,7 +304,6 @@ def register_handlers(client) -> None:
             if not text.isdigit():
                 await gateway.safe_send_message(target_id=user_id, text="Введите целое число:")
                 return
-            least = 1000
             #amount = int(text)  # <-- Эта строка была пропущена
             if int(text) < least:
                 await gateway.safe_send_message(
@@ -316,7 +322,7 @@ def register_handlers(client) -> None:
         elif state == "wallet_waiting":
             await notify_admins(
                 f"💸 ЗАЯВКА НА ВЫВОД #msg{in_msg_id} 💸 #id{user_id}\n"
-                f"User: #id{user_id} ({first_name})\n"
+                f"User: {first_name}\n"
                 f"Amount: {temp_amount} {ENV.stamp_name}\n"
                 f"Wallet: {text}",
                 msg_type="withdraw",

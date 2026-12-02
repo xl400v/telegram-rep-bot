@@ -26,7 +26,7 @@ from bot_package.oauth import gateway  # noqa: E402
 
 logging.basicConfig(
     level=getattr(logging, ENV.log_level.upper(), logging.INFO),
-    format="%(asctime)s | %(levelname)-8s | \033[93m%(name)-5s\033[0m | %(message)s",
+    format="%(asctime)s | %(levelname)-8s | \033[93m%(name)-8s\033[0m | %(message)s",
 )
 logger = logging.getLogger("main")
 

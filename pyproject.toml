@@ -1,6 +1,6 @@
 [project]
 name = "risebot"
-version = "1.0.0"
+version = "1.0.1"
 description = "Telegram bot for participant activity, ratings and resilient message delivery"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -21,4 +21,4 @@ RUN uv sync --no-dev
 #ENV DATABASE_URL=/app/data/sqlite3.db
 
 # Запускаем бота напрямую через uv
-CMD ["uv", "run", "bot.py"]
+CMD ["uv", "run", "risebot"]
