@@ -1,0 +1,15 @@
+services:
+  risebot:
+    build: .
+    container_name: menrise-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      # Монтируем папку data для сохранности SQLite БД и файлов сессии Telethon
+      - ./data:/app/data
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

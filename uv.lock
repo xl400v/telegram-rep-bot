@@ -1,8 +1,8 @@
 version = 1
 revision = 5
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 
 [[package]]
-name = "mensrise-bot"
-version = "0.2.0"
+name = "risebot"
+version = "1.0.0"
 source = { editable = "." }

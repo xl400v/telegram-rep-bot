@@ -10,7 +10,7 @@
   <summary>Установка через `uv`</summary>
 
   1. Установка интремента для работы с зависимостями `curl -LsSf https://astral.sh/uv/install.sh | sh`  
-    В новом проекте необходимо установить зависимости `uv init --name bot_package`
+    ~~В новом проекте необходимо установить зависимости `uv init --name bot_package`~~
   2. Установить зависимости: `uv sync`
   3. Настроить переменные окружения `.env`
   4. Запустить: `uv run risebot`
@@ -23,26 +23,40 @@
   1. Клонировать репозиторий
   2. Установить зависимости *(вручную)*: `pip install -r requirements.txt`
   3. Настроить переменные окружения `.env`
-  4. Добавить `src` в **PYTHONPATH** `export PYTHONPATH=$PYTHONPATH:$(pwd)/src`
-  5. Запустить: `python bot.py`
+  4. Запустить: `pip install -e . && python -m bot_package.main`
 
 </details>
 
 ### Настройка. Создайте в корне проекта файл `.env`
 
 ```env
-LOG_LEVEL=WARNING
-ADMIN_ID=
+# Список ID администраторов через запятую
+ADMIN_IDS=
+
+# Обязательный токен бота
 BOT_TOKEN=
-DATABASE_URL=src/data/rasing.sqlite3
+
+# Настройки БД и проекта
+DATABASE_URL=data/sqlite3.db
+LOG_LEVEL=WARNING
 STAMP_NAME=AURON
+
+# Необязательные параметры MTProto (если пустые — подставятся публичные дефолтные)
+API_ID=
+API_HASH=
+
+# Настройки прокси (необязательно). Если пусто — запуск напрямую.
+# Список серверов через запятую (порт по умолчанию 443, если не указан через :)
+PROXY_SERVERS=kokor.win,mtproto.win
+PROXY_SECRET=dde5544cb710bae52b8bcbc05375921c16
 ```
 
 ### Команды
 
 - `/start` - Запустить бота
-- `/feedback` - Обратная связь
+- `/admin` - Меню администраторов
 - `/join` - Присоединиться
+- `/feedback` - Обратная связь
 - `/report` - Отправить отчет
 - `/balance` - Рейтинг участников
 - `/withdraw` - Вывод
@@ -52,28 +66,20 @@ STAMP_NAME=AURON
 ```text
 telegram-rep-bot/
 ├── .env                  # Переменные проекта
+├── docker-compose.yml    # (С подробным описанием запуска)
 ├── pyproject.toml        # Конфигурация проекта и зависимости
-├── bot.py                # Точка входа (запуск)
-└── src/
-    ├── data/             # Папка для базы данных (будет монтироваться через Volume)
-    │   └── sqlite3.db
-    └── bot_package/      # Исходный код пакета
-        ├── __init__.py   # Конфигурация (Settings)
-        ├── database.py   # Работа с БД
-        ├── handlers.py   # Обработчики команд
-        └── main.py       # Основной цикл
+├── data/             # Папка для базы данных (будет монтироваться через Volume)
+│   └── sqlite3.db
+└── bot_package/      # Исходный код пакета
+    ├── __init__.py   # (Если требуется для пакета по золотому стандарту)
+    ├── database.py   # Работа с БД
+    ├── handlers.py   # Работа c интерфейсом Telegram (отдельные блоки для пользователей и админов)
+    ├── oauth.py      # Проверка авторизации Telegram, определение админов, выбор подключения через WEB PROXY или через DIRECT API Telegram
+    └── main.py       # Точка входа (config, проверка установленных зависимостей и библиотек, запуск 'bot_package')
 ```
 
 ## 🐳 Docker
 
 ```nix
-docker build -t telegram-rep-bot .
-```
-```nix
-docker run -d \
-  --name risebot \
-  --restart always \
-  --env-file .env \
-  -v $(pwd)/data:/app/data \
-  telegram-rep-bot
+docker compose up -d --build
 ```
