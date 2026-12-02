@@ -40,6 +40,7 @@ class TelegramGateway:
         session_dir = os.path.dirname(ENV.database_url) or "."
         self.session_path = os.path.join(session_dir, "bot_session")
         self._flush_event = asyncio.Event()  # Сигнал о новой активности пользователя
+        self._send_lock = asyncio.Lock()  # Блокировка от одновременной отправки и дублей
 
     def _build_client(self, proxy_server: Optional[str] = None) -> TelegramClient:
         if proxy_server and ENV.proxy_secret:
@@ -90,7 +91,7 @@ class TelegramGateway:
             for server in ENV.proxy_servers:
                 try:
                     client = self._build_client(proxy_server=server)
-                    await asyncio.wait_for(client.start(bot_token=ENV.bot_token), timeout=12.0)
+                    await asyncio.wait_for(client.start(bot_token=ENV.bot_token), timeout=8.0)
                     self.client = client
                     self.using_proxy = True
                     self.active_proxy_server = server
@@ -121,49 +122,46 @@ class TelegramGateway:
         2. Пытается отправить его в Telegram.
         3. При успехе отмечает в БД read=1.
         """
-        msg_db_id = database.save_message(
-            sender_id=sender_id,
-            target_id=target_id,
-            text=text,
-            direction="out",
-            msg_type=msg_type,
-            rating=rating,
-            read=0,
-        )
+        async with self._send_lock:
+            msg_db_id = database.save_message(
+                sender_id=sender_id,
+                target_id=target_id,
+                text=text,
+                direction="out",
+                msg_type=msg_type,
+                rating=rating,
+                read=0,
+            )
 
-        if not self.client or not self.client.is_connected():
-            logger.warning("\033[92mКанал Telegram недоступен. Сообщение #msg%s сохранено в очередь БД.\033[0m", msg_db_id)
+            if not self.client or not self.client.is_connected():
+                logger.warning("\033[92mКанал Telegram недоступен. Сообщение #msg%s сохранено в очередь БД.\033[0m", msg_db_id)
+                return msg_db_id
+
+            try:
+                sent_msg = await self.client.send_message(
+                    entity=target_id,
+                    message=text,
+                    buttons=buttons,
+                    parse_mode=parse_mode,
+                )
+                database.mark_message_read(msg_db_id)
+
+                if pin and sent_msg:
+                    try:
+                        await sent_msg.pin(notify=False)
+                    except Exception as pin_err:
+                        logger.warning("\033[91mНе удалось закрепить сообщение #msg%s:\033[0m %s", msg_db_id, pin_err)
+
+            except Exception as e:
+                logger.critical("\033[91mОшибка доставки сообщения #msg%s пользователю #id%s:\033[0m %s", msg_db_id, target_id, e)
+
             return msg_db_id
 
-        try:
-            sent_msg = await self.client.send_message(
-                entity=target_id,
-                message=text,
-                buttons=buttons,
-                parse_mode=parse_mode,
-            )
-            database.mark_message_read(msg_db_id)
-
-            if pin and sent_msg:
-                try:
-                    await sent_msg.pin(notify=False)
-                except Exception as pin_err:
-                    logger.warning("\033[91mНе удалось закрепить сообщение #msg%s:\033[0m %s", msg_db_id, pin_err)
-
-        except Exception as e:
-            logger.critical("\033[91mОшибка доставки сообщения #msg%s пользователю #id%s:\033[0m %s", msg_db_id, target_id, e)
-
-        return msg_db_id
-
     async def flush_undelivered_worker(self) -> None:
-        """
-        Проверяет очередь при любой активности пользователя.
-        Если активность отсутствует или отправка не удалась — ждёт 'retry_delay / 60' минут
-        """
         while True:
             try:
-                # Ждём либо сигнала активности пользователя, либо истечения 30 минут
-                await asyncio.wait_for(self._flush_event.wait(), timeout=retry_delay)
+                # Ждём либо сигнала активности пользователя, либо истечения указанных минут
+                await asyncio.wait_for(self._flush_event.wait(), timeout=self.retry_delay)
             except asyncio.TimeoutError:
                 pass
             finally:
@@ -172,27 +170,30 @@ class TelegramGateway:
             if not self.client or not self.client.is_connected():
                 continue
 
-            pending = database.get_undelivered_messages()
+            # Небольшая пауза ДО выборки из БД, чтобы текущий хендлер успел штатно отправить свой ответ
             await asyncio.sleep(2)
-            for msg in pending:
-                try:
-                    await self.client.send_message(
-                        entity=msg["target_id"],
-                        message=msg["text"],
-                        parse_mode="html",
-                    )
-                    database.mark_message_read(msg["id"])
-                    logger.info(
-                        "📨 \033[94mОтложенное сообщение #msg%s успешно доставлено #id%s.\033[0m",
-                        msg["id"],
-                        msg["target_id"],
-                    )
-                except Exception as e:
-                    logger.error(
-                        "\033[91mПовторная отправка #msg%s не удалась (%s).\033[0m Следующая попытка через %s минут или при активности.",
-                        msg["id"],
-                        e,
-                        int(retry_delay/60),
+
+            async with self._send_lock:
+                pending = database.get_undelivered_messages()
+                for msg in pending:
+                    try:
+                        await self.client.send_message(
+                            entity=msg["target_id"],
+                            message=msg["text"],
+                            parse_mode="html",
+                        )
+                        database.mark_message_read(msg["id"])
+                        logger.info(
+                            "📨 \033[94mОтложенное сообщение #msg%s успешно доставлено #id%s.\033[0m",
+                            msg["id"],
+                            msg["target_id"],
+                        )
+                    except Exception as e:
+                        logger.error(
+                            "\033[91mПовторная отправка #msg%s не удалась (%s).\033[0m Следующая попытка через %s минут или при активности.",
+                            msg["id"],
+                            e,
+                        int(self.retry_delay/60),
                     )
                     break  # Прерываем цикл — следующая попытка через 'retry_delay' или по триггеру активности
 
